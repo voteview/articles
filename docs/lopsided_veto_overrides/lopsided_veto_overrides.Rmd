@@ -1,0 +1,284 @@
+---
+title: "The most lopsided veto overrides in congressional history"
+author: "Jeff Lewis"
+description: Where the December 17, 2026 override of President Trump's veto of H.R. 185 ranks among the most lopsided successful veto overrides.
+original_date: "2026-12-17"
+date: "`r format(Sys.time(), '%B %d, %Y')`"
+update_delta: 9999
+tags:
+  - blog
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, message = FALSE, warning = FALSE)
+library(pacman)
+p_load(ggplot2, kableExtra, tidyverse)
+```
+
+```{r download data, include=FALSE}
+rc <- read_csv("https://voteview.com/static/data/out/rollcalls/HSall_rollcalls.csv",
+               show_col_types = FALSE) %>%
+        filter(chamber %in% c("House", "Senate"))
+
+# Party names, and members with their parties.  Presidents appear in the
+# members data with chamber "President".
+parties <- read_csv("https://voteview.com/static/data/out/parties/HSall_parties.csv",
+                    show_col_types = FALSE)
+members <- read_csv("https://voteview.com/static/data/out/members/HSall_members.csv",
+                    show_col_types = FALSE)
+presidents <- members %>% filter(chamber == "President")
+
+# Every successful override listed on the Senate Historical Office's
+# per-president veto pages, with the official date and tally in each chamber.
+official <- read_csv("official_overrides.csv", col_types = cols(.default = "c"))
+```
+
+```{r match official overrides to Voteview rollcalls, include=FALSE}
+# Voteview codes joint resolutions as HJR/HJRE/HJRES; put both sources on one key.
+norm_bill <- function(x) {
+  x %>%
+    str_to_upper() %>%
+    str_replace("^(H|S)J(RES|RE|R)", "\\1J") %>%
+    str_replace("^HRE(?=\\d)", "HR")
+}
+
+official_votes <- bind_rows(
+    official %>% transmute(president, bill, chamber = "House",
+                           off_date = as.Date(house_date),
+                           off_yea = as.integer(house_yea),
+                           off_nay = as.integer(house_nay)),
+    official %>% transmute(president, bill, chamber = "Senate",
+                           off_date = as.Date(senate_date),
+                           off_yea = as.integer(senate_yea),
+                           off_nay = as.integer(senate_nay))) %>%
+  filter(!is.na(off_date)) %>%     # drops Nixon's disputed pocket veto (no votes)
+  mutate(key = norm_bill(bill))
+
+# Match each official override vote to its Voteview rollcall: same chamber and
+# bill with the closest tally or, failing that, a vote within three days of the
+# official date with the closest tally.  Votes more recent than the latest
+# Voteview rollcall are left unmatched and keep their official tallies.
+matches <- official_votes %>%
+  filter(off_date <= max(rc$date)) %>%
+  inner_join(rc %>% transmute(chamber, congress, rollnumber, date,
+                              yea_count, nay_count,
+                              key2 = norm_bill(coalesce(bill_number, ""))),
+             by = "chamber", relationship = "many-to-many") %>%
+  mutate(gap       = abs(as.numeric(date - off_date)),
+         tally_gap = abs(yea_count - off_yea) + abs(nay_count - off_nay),
+         same_bill = key == key2) %>%
+  filter((same_bill & gap <= 400) | gap <= 3) %>%
+  mutate(score = tally_gap + if_else(same_bill, gap / 10, 25)) %>%
+  group_by(president, bill, chamber) %>%
+  slice_min(score, n = 1, with_ties = FALSE) %>%
+  ungroup()
+
+# Use Voteview's tallies where we have them and the official ones otherwise.
+override_votes <- official_votes %>%
+  left_join(matches %>% select(president, bill, chamber, congress, rollnumber,
+                               yea_count, nay_count),
+            by = c("president", "bill", "chamber")) %>%
+  mutate(yea     = coalesce(yea_count, off_yea),
+         nay     = coalesce(nay_count, off_nay),
+         support = yea / (yea + nay))
+```
+
+```{r rank overrides, include=FALSE}
+overrides <- override_votes %>%
+  group_by(president, bill) %>%
+  summarize(date           = max(off_date),
+            house          = sprintf("%d–%d", yea[chamber == "House"], nay[chamber == "House"]),
+            senate         = sprintf("%d–%d", yea[chamber == "Senate"], nay[chamber == "Senate"]),
+            house_support  = support[chamber == "House"],
+            senate_support = support[chamber == "Senate"],
+            min_support    = min(support),
+            .groups = "drop") %>%
+  arrange(desc(min_support)) %>%
+  mutate(rank  = min_rank(desc(min_support)),
+         today = bill == "HR185" & date == as.Date("2026-12-17"),
+         bill_label = bill %>%
+           str_replace("^HJRES", "H.J.Res. ") %>%
+           str_replace("^SJRES", "S.J.Res. ") %>%
+           str_replace("^HR", "H.R. ") %>%
+           str_replace("^S(?=\\d)", "S. "))
+
+# Subject of each of the most lopsided overrides.
+context <- tribble(
+  ~bill,      ~subject,
+  "HR1337",   "Private bill clearing Nelson Tiffany, a Union soldier, of a charge of desertion",
+  "HR185",    "Epstein Files Transparency Act II",
+  "HR7102",   "Special pay to recruit and retain Veterans Administration physicians and dentists",
+  "HR14225",  "Amending and extending the Rehabilitation Act of 1973",
+  "HR15444",  "Extending the time allowed to build a dam across the Rainy River",
+  "HR12628",  "Increasing education benefits for Vietnam-era veterans",
+  "HR15301",  "Revising the railroad retirement system",
+  "HR6217",   "Outpatient care for Spanish-American War veterans",
+  "HJRES440", "Halting new enlistments in the Regular Army",
+  "HR517",    "Drainage of Indian allotments of the Five Civilized Tribes"
+)
+
+# The president's party and the majority party in each chamber at the time of
+# each override, from Voteview's party and member data.
+party_abbrev <- function(code, name) {
+  case_when(code == 100 ~ "D", code == 200 ~ "R", TRUE ~ name)
+}
+
+# Before 1935 congresses began on March 4 of odd years; since then, January 3.
+congress_of <- function(d) {
+  y <- as.integer(format(d, "%Y"))
+  start <- as.Date(sprintf("%d-%s", y, if_else(y < 1935, "03-04", "01-03")))
+  y <- if_else(y %% 2 == 1 & d < start, y - 1L, y)
+  (y - 1789L) %/% 2L + 1L
+}
+
+# Majority party in each chamber on the day of each of the ten most lopsided
+# overrides: the party of the most members with a recorded vote or absence
+# (cast codes 1-9; 0 means not a member) on the override rollcall.  For a vote
+# not yet in the Voteview data we use the chamber's most recent rollcall.
+top_votes <- override_votes %>%
+  semi_join(overrides %>% filter(rank <= 10), by = c("president", "bill")) %>%
+  select(president, bill, chamber, off_date, congress, rollnumber)
+
+latest_rollcall <- function(ch, d) {
+  rc %>%
+    filter(chamber == ch, date <= d) %>%
+    slice_max(tibble(date, rollnumber), n = 1, with_ties = FALSE) %>%
+    select(congress, rollnumber)
+}
+for (i in which(is.na(top_votes$rollnumber))) {
+  top_votes[i, c("congress", "rollnumber")] <-
+    latest_rollcall(top_votes$chamber[i], top_votes$off_date[i])
+}
+
+read_votes <- function(ch, cong) {
+  read_csv(sprintf("https://voteview.com/static/data/out/votes/%s%03d_votes.csv",
+                   substr(ch, 1, 1), cong),
+           col_types = cols_only(congress = "d", chamber = "c", rollnumber = "d",
+                                 icpsr = "d", cast_code = "d"))
+}
+
+member_votes <- top_votes %>%
+  distinct(chamber, congress) %>%
+  pmap_dfr(function(chamber, congress) read_votes(chamber, congress))
+
+majorities <- top_votes %>%
+  inner_join(member_votes, by = c("congress", "chamber", "rollnumber")) %>%
+  filter(cast_code %in% 1:9) %>%
+  inner_join(members %>% select(congress, chamber, icpsr, party_code),
+             by = c("congress", "chamber", "icpsr")) %>%
+  count(president, bill, chamber, party_code, name = "seats") %>%
+  left_join(parties %>% distinct(party_code, party_name), by = "party_code") %>%
+  group_by(president, bill, chamber) %>%
+  mutate(members = sum(seats)) %>%
+  slice_max(seats, n = 1, with_ties = FALSE) %>%
+  ungroup() %>%
+  mutate(maj = party_abbrev(party_code, party_name))
+
+majority_seats <- majorities    # kept for checking: seats held of members serving
+
+majorities <- majorities %>%
+  select(president, bill, chamber, maj) %>%
+  pivot_wider(names_from = chamber, values_from = maj) %>%
+  rename(house_maj = House, senate_maj = Senate)
+
+pres_parties <- presidents %>%
+  left_join(parties %>% distinct(party_code, party_name), by = "party_code") %>%
+  transmute(congress,
+            surname = str_to_upper(str_extract(bioname, "^[^,]+")),
+            pres_party = party_abbrev(party_code, party_name)) %>%
+  distinct()
+
+overrides <- overrides %>%
+  mutate(congress = congress_of(date),
+         surname  = president %>%
+           str_remove(" \\(.*\\)$") %>%
+           str_extract("[^ ]+$") %>%
+           str_to_upper()) %>%
+  left_join(majorities, by = c("president", "bill")) %>%
+  left_join(pres_parties, by = c("congress", "surname")) %>%
+  left_join(context, by = "bill")
+
+today  <- overrides %>% filter(today)
+ordinal <- function(n) {
+  words <- c("", "second ", "third ", "fourth ", "fifth ", "sixth ",
+             "seventh ", "eighth ", "ninth ", "tenth ")
+  if (n <= 10) return(words[n])
+  suffix <- c("th", "st", "nd", "rd", rep("th", 6))[n %% 10 + 1]
+  if (n %% 100 %in% 11:13) suffix <- "th"
+  paste0(n, suffix, " ")
+}
+pct2 <- function(x) sprintf("%.2f", 100 * x)
+pct <- function(x) sprintf("%.1f", 100 * x)
+```
+
+## Overview
+
+On December 17, 2026, Congress overrode President Trump's veto of H.R. 185, the Epstein Files Transparency Act II. The House voted `r today$house` and the Senate `r today$senate` to pass the bill, the objections of the president notwithstanding. Overriding a veto requires a two-thirds vote in each chamber, so every successful override is lopsided. Here we ask how this one compares with the `r nrow(overrides) - 1` earlier successful overrides for which both chambers recorded a vote.
+
+We measure the lopsidedness of an override by the smaller of the two chambers' levels of support: the fraction of members voting to override in the House or in the Senate, whichever is lower. By this measure a veto is lopsidedly overridden only if the vote was nearly unanimous in both chambers. Using fractions rather than counts of nay votes keeps the comparison fair to earlier eras when the chambers were much smaller.
+
+Support for overriding the veto of H.R. 185 was `r pct(today$house_support)` percent in the House and `r pct(today$senate_support)` percent in the Senate. The lower of the two, `r pct(today$min_support)` percent, makes this the `r ordinal(today$rank)`most lopsided veto override in congressional history.
+
+## Analysis
+
+All of the computer code used to generate this analysis can be accessed [here](lopsided_veto_overrides.Rmd).
+
+The list of successful overrides is taken from the Senate Historical Office's [record of presidential vetoes](https://www.senate.gov/legislative/vetoes/vetoCounts.htm) and is available [here](official_overrides.csv). Each override vote was matched to its Voteview rollcall, and the vote totals shown are Voteview's.[^1] The votes on H.R. 185 are not yet in the Voteview data, so we use the officially reported totals for them and take the membership of each chamber from its most recent rollcall in the Voteview data.
+
+### The most lopsided overrides
+
+The table below shows the ten most lopsided overrides along with the subject of each bill, the party of the president whose veto was overridden, and the party holding the majority in each chamber at the time. Only one override was more lopsided than this one: the 1876 override of President Grant's veto of H.R. 1337, a private bill that removed a charge of desertion from the military record of one Union soldier, Nelson Tiffany. A single member of the House voted to sustain that veto and no senators did. The 1980 override of President Carter's veto of H.R. 7102, a bill on the pay of Veterans Administration physicians, falls just behind this one. It drew the same five nay votes in the House, but with fewer members voting.
+
+Lopsided overrides are not confined to presidents facing a Congress controlled by the other party. Republicans held majorities in both the House and the Senate when President Trump's veto of H.R. 185 was overridden. Three of the other overrides in the table were also carried out by a Congress in which the president's own party controlled both chambers: those of Theodore Roosevelt in 1908, Truman in 1950, and Carter in 1980. The three Ford vetoes and the two Wilson vetoes were overridden by chambers that were both controlled by the opposing party, and Grant faced a Democratic House and a Republican Senate.
+
+Why were such popular bills vetoed in the first place? In most of these cases the president was defending the budget or the executive branch's administration of a program rather than fighting a partisan battle.[^2] Ford and Carter objected to cost: of financing the railroad retirement system's deficit from general revenues, of a larger increase in veterans' education benefits than Ford had proposed, and of pay bonuses for Veterans Administration physicians that Carter called unwarranted. Truman objected to giving one group of veterans free care for conditions unrelated to their service. Others defended executive branch policy. Grant relied on a War Department report that the Tiffany bill would falsify its records, Roosevelt insisted that grants of water power to private companies carry a time limit and a charge, Wilson opposed reducing the Army below the strength Congress had set the previous year, and Ford objected to provisions of the Rehabilitation Act amendments that dictated how the program would be administered.[^3] Wilson's veto of the Indian allotment drainage bill said only that it reduced the safeguards protecting Indian property. According to press accounts, President Trump's veto message said that H.R. 185 failed to protect witnesses and victims' privacy and would not add to public transparency.
+
+```{r table of most lopsided overrides}
+top <- overrides %>%
+  filter(rank <= 10) %>%
+  transmute(Rank = rank,
+            Date = format(date, "%b %e, %Y"),
+            President = sprintf("%s (%s)", president, pres_party),
+            Bill = bill_label,
+            Subject = subject,
+            House = sprintf("%s (%s)", house, house_maj),
+            Senate = sprintf("%s (%s)", senate, senate_maj),
+            `Lower %` = pct2(min_support))
+
+knitr::kable(top, align = "rlllllllr") %>%
+  kableExtra::kable_styling(bootstrap_options = c("striped", "hover"),
+                            font_size = 12,
+                            full_width = FALSE) %>%
+  kableExtra::column_spec(5, width = "18em") %>%
+  kableExtra::row_spec(which(overrides$today[overrides$rank <= 10]), bold = TRUE) %>%
+  kableExtra::footnote(general = "The president's party and the majority party in each chamber are shown in parentheses (D = Democratic, R = Republican). The majority party is the party of the most members serving in the chamber on the day of the override vote. Lower % is the percent voting to override in the less supportive chamber.",
+                       footnote_as_chunk = TRUE, threeparttable = TRUE)
+```
+
+### All successful overrides
+
+The figure below shows the lopsidedness of every successful override over time. Most overrides are much closer than this one. In the typical (median) override, support in the less supportive chamber was `r pct(median(overrides$min_support))` percent, and support exceeded 95 percent in both chambers in only `r sum(overrides$min_support > 0.95)` of the `r nrow(overrides)` overrides.
+
+```{r plot of all overrides, fig.width=8, fig.height=4.5}
+ggplot(overrides, aes(x = date, y = 100 * min_support)) +
+  geom_hline(yintercept = 100 * 2 / 3, linetype = "dashed", color = "grey60") +
+  annotate("text", x = min(overrides$date), y = 100 * 2 / 3 - 1.2,
+           label = "Two-thirds", color = "grey50", size = 3, hjust = 0) +
+  geom_point(aes(color = today, size = today), show.legend = FALSE) +
+  geom_text(data = today, label = "H.R. 185", color = "red", size = 3,
+            hjust = 1.15, vjust = 0.4) +
+  scale_color_manual(values = c("FALSE" = "grey45", "TRUE" = "red")) +
+  scale_size_manual(values = c("FALSE" = 1.5, "TRUE" = 2.5)) +
+  scale_y_continuous(breaks = seq(65, 100, 5), limits = c(64, 100)) +
+  xlab("Date of override") +
+  ylab("Percent voting to override in the\nless supportive chamber") +
+  theme_minimal()
+```
+
+### Notes
+
+[^1]: Voteview's totals are drawn from its member-level vote records and occasionally differ by a vote or two from the officially reported totals. The Senate's list includes one overridden veto with no override votes (a disputed 1973 pocket veto of H.R. 10511), which is omitted here.
+
+[^2]: The reasons given are taken from the presidents' veto messages, as published by the [American Presidency Project](https://www.presidency.ucsb.edu/) and in the *Congressional Record*. For H.R. 185 we rely on [press accounts](https://abcnews.com/Politics/trump-vetoes-2nd-epstein-files-transparency-act/story?id=138991561) of the veto message.
+
+[^3]: Although both chambers voted to override this veto, H.R. 14225 never took effect. President Ford maintained that he had pocket vetoed the bill, and the administration did not treat it as law. Congress then passed an identical bill, H.R. 17503, which he signed on December 7, 1974 (Public Law 93-516). The Senate Historical Office's list counts the veto as overridden, and we include it here on that basis.
