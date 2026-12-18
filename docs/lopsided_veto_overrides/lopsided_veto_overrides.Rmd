@@ -213,7 +213,7 @@ pct <- function(x) sprintf("%.1f", 100 * x)
 
 ## Overview
 
-On December 17, 2026, Congress overrode President Trump's veto of H.R. 185, the Epstein Files Transparency Act II. The House voted `r today$house` and the Senate `r today$senate` to pass the bill into law. Overriding a veto requires a two-thirds vote in each chamber, so every successful override is at least that lopsided. But how unusual is a near-unanimous rebuff of a president's veto? That is, how lopsided was this override compared with the `r nrow(overrides) - 1` earlier successful overrides?
+On December 17, 2026, Congress overrode President Trump's veto of H.R. 185, the Epstein Files Transparency Act II. The House voted [`r today$house`](https://voteview.com/rollcall/RH1190739) and the Senate [`r today$senate`](https://voteview.com/rollcall/RS1190975) to pass the bill into law. Overriding a veto requires a two-thirds vote in each chamber, so every successful override is at least that lopsided. But how unusual is a near-unanimous rebuff of a president's veto? That is, how lopsided was this override compared with the `r nrow(overrides) - 1` earlier successful overrides?
 
 We measure the lopsidedness of an override by the smaller of the two chambers' levels of support: the fraction of members voting to override in the House or in the Senate, whichever is lower. Using fractions rather than counts of nay votes allows comparisons with eras when the chambers were smaller.
 
@@ -223,7 +223,7 @@ Support for overriding the veto of H.R. 185 was `r pct(today$house_support)` per
 
 All of the computer code used to generate this analysis can be accessed [here](lopsided_veto_overrides.Rmd).
 
-The list of successful overrides is taken from the Senate Historical Office's [record of presidential vetoes](https://www.senate.gov/legislative/vetoes/vetoCounts.htm) and is available [here](official_overrides.csv). Each override vote was matched to its Voteview rollcall, and the vote totals shown are Voteview's.[^1] The votes on H.R. 185 are not yet in the Voteview data, so we use the officially reported totals for them and take the membership of each chamber from its most recent rollcall in the Voteview data.
+The list of successful overrides is taken from the Senate Historical Office's [record of presidential vetoes](https://www.senate.gov/legislative/vetoes/vetoCounts.htm) and is available [here](official_overrides.csv). Each override vote was matched to its Voteview rollcall, and the vote totals shown are Voteview's.[^1]
 
 ### The most lopsided overrides
 
